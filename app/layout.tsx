@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   description: 'Gerenciamento de tarefas sofisticado',
 }
 
+// app/layout.tsx
 export default function RootLayout({
   children,
 }: {
@@ -16,7 +17,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="pt-BR">
-      <body className={inter.className}>{children}</body>
+      <body className={inter.className} suppressHydrationWarning> {/* <-- ADICIONE AQUI */}
+        {children}
+      </body>
     </html>
   )
 }
