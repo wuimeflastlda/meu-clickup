@@ -47,6 +47,10 @@ export default function Home() {
   const [isLogin, setIsLogin] = useState(true)
   const [loading, setLoading] = useState(false)
   
+  // NOVO: Estado para o Workspace
+  const [workspaceId, setWorkspaceId] = useState<number | null>(null)
+  const [workspaceName, setWorkspaceName] = useState('')
+  
   const [projects, setProjects] = useState<any[]>([])
   const [activeProject, setActiveProject] = useState<any>(null)
   const [tasks, setTasks] = useState<any[]>([])
@@ -109,6 +113,24 @@ export default function Home() {
     return () => subscription.unsubscribe()
   }, [])
 
+  // NOVO: Buscar o workspace do utilizador quando a sessão muda
+  useEffect(() => {
+    if (session) {
+      supabase.from('workspace_members')
+        .select('workspace_id, workspaces(name)')
+        .eq('user_id', session.user.id)
+        .limit(1)
+        .single()
+        .then(({ data, error }) => {
+          if (data) {
+            setWorkspaceId(data.workspace_id)
+            // @ts-ignore
+            setWorkspaceName(data.workspaces?.name || 'Workspace')
+          }
+        })
+    }
+  }, [session])
+
   useEffect(() => {
     const savedTheme = localStorage.getItem('theme')
     if (savedTheme === 'dark') setDarkMode(true)
@@ -124,7 +146,8 @@ export default function Home() {
     }
   }, [darkMode])
 
-  useEffect(() => { if (session) fetchProjects() }, [session])
+  // NOVO: Só buscar projetos quando o workspace estiver definido
+  useEffect(() => { if (session && workspaceId) fetchProjects() }, [session, workspaceId])
   useEffect(() => {
     if (activeProject) {
       fetchTasks(activeProject.id)
@@ -134,7 +157,7 @@ export default function Home() {
       setTasks([])
     }
   }, [activeProject])
-  useEffect(() => { if (session) fetchAllTasks() }, [session, tasks])
+  useEffect(() => { if (session && workspaceId) fetchAllTasks() }, [session, tasks, workspaceId])
   useEffect(() => {
     if (activeTeam) {
       fetchTeamMembers(activeTeam.id)
@@ -153,10 +176,11 @@ export default function Home() {
       fetchAttachments(selectedTask.id)
     }
   }, [selectedTask])
-  useEffect(() => { if (session) fetchNotifications() }, [session, tasks])
+  useEffect(() => { if (session && workspaceId) fetchNotifications() }, [session, tasks, workspaceId])
 
   async function fetchProjects() {
-    const { data } = await supabase.from('projects').select('*').order('created_at', { ascending: true })
+    // NOVO: Filtrar por workspace
+    const { data } = await supabase.from('projects').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: true })
     if (data) {
       setProjects(data)
       if (data.length > 0 && !activeProject) setActiveProject(data[0])
@@ -167,7 +191,8 @@ export default function Home() {
     if (data) setTasks(data)
   }
   async function fetchAllTasks() {
-    const { data } = await supabase.from('tasks').select('*').eq('user_id', session.user.id)
+    // NOVO: Filtrar por workspace
+    const { data } = await supabase.from('tasks').select('*').eq('workspace_id', workspaceId)
     if (data) setAllTasks(data)
   }
   async function fetchComments(taskId: number) {
@@ -221,8 +246,9 @@ export default function Home() {
   }
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault()
-    if (!newProjectName.trim() || !session) return
-    const { data, error } = await supabase.from('projects').insert([{ name: newProjectName, user_id: session.user.id }]).select()
+    if (!newProjectName.trim() || !session || !workspaceId) return
+    // NOVO: Incluir workspace_id
+    const { data, error } = await supabase.from('projects').insert([{ name: newProjectName, user_id: session.user.id, workspace_id: workspaceId }]).select()
     if (error) alert('Erro: ' + error.message)
     else if (data) {
       setNewProjectName(''); setIsCreatingProject(false); await fetchProjects(); setActiveProject(data[0]); setActiveScreen('project')
@@ -230,10 +256,11 @@ export default function Home() {
   }
   async function handleAddTask(e: React.FormEvent) {
     e.preventDefault()
-    if (!newTaskTitle.trim() || !session || !activeProject) return
+    if (!newTaskTitle.trim() || !session || !activeProject || !workspaceId) return
+    // NOVO: Incluir workspace_id
     const { data, error } = await supabase.from('tasks').insert([{ 
       title: newTaskTitle, user_id: session.user.id, project_id: activeProject.id, status: 'NÃO_INICIADO',
-      priority: newTaskPriority, due_date: newTaskDueDate || null
+      priority: newTaskPriority, due_date: newTaskDueDate || null, workspace_id: workspaceId
     }]).select()
     if (error) alert('Erro: ' + error.message)
     else if (data) {
@@ -245,11 +272,13 @@ export default function Home() {
 
   async function createNotification(userId: string, taskId: number, title: string, message: string) {
     if (userId === session.user.id) return
-    await supabase.from('notifications').insert([{ user_id: userId, task_id: taskId, title, message }])
+    // NOVO: Incluir workspace_id
+    await supabase.from('notifications').insert([{ user_id: userId, task_id: taskId, title, message, workspace_id: workspaceId }])
   }
 
   async function logActivity(taskId: number, action: string) {
-    await supabase.from('activities').insert([{ task_id: taskId, user_id: session.user.id, action }])
+    // NOVO: Incluir workspace_id
+    await supabase.from('activities').insert([{ task_id: taskId, user_id: session.user.id, action, workspace_id: workspaceId }])
   }
 
   async function handleStatusChange(taskId: number, newStatus: string, extraData?: any) {
@@ -322,9 +351,10 @@ export default function Home() {
   }
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault()
-    if (!newComment.trim() || !selectedTask || !session) return
+    if (!newComment.trim() || !selectedTask || !session || !workspaceId) return
+    // NOVO: Incluir workspace_id
     const { error } = await supabase.from('comments').insert([{ 
-      task_id: selectedTask.id, user_id: session.user.id, content: newComment 
+      task_id: selectedTask.id, user_id: session.user.id, content: newComment, workspace_id: workspaceId
     }])
     if (error) alert('Erro ao comentar: ' + error.message)
     else { 
@@ -334,8 +364,9 @@ export default function Home() {
   }
   async function handleCreateTeam(e: React.FormEvent) {
     e.preventDefault()
-    if (!newTeamName.trim() || !activeProject) return
-    const { data, error } = await supabase.from('teams').insert([{ name: newTeamName, project_id: activeProject.id }]).select()
+    if (!newTeamName.trim() || !activeProject || !workspaceId) return
+    // NOVO: Incluir workspace_id
+    const { data, error } = await supabase.from('teams').insert([{ name: newTeamName, project_id: activeProject.id, workspace_id: workspaceId }]).select()
     if (error) alert('Erro: ' + error.message)
     else if (data) { setNewTeamName(''); setIsCreatingTeam(false); fetchTeams(activeProject.id); setActiveTeam(data[0]) }
   }
@@ -353,14 +384,15 @@ export default function Home() {
   }
   async function handleCreateShift(e: React.FormEvent) {
     e.preventDefault()
-    if (!newShiftName.trim() || !activeTeam || !newShiftStart || !newShiftEnd) return
-    const { error } = await supabase.from('shifts').insert([{ team_id: activeTeam.id, name: newShiftName, start_time: newShiftStart, end_time: newShiftEnd }])
+    if (!newShiftName.trim() || !activeTeam || !newShiftStart || !newShiftEnd || !workspaceId) return
+    // NOVO: Incluir workspace_id
+    const { error } = await supabase.from('shifts').insert([{ team_id: activeTeam.id, name: newShiftName, start_time: newShiftStart, end_time: newShiftEnd, workspace_id: workspaceId }])
     if (error) alert('Erro: ' + error.message)
     else { setNewShiftName(''); setNewShiftStart(''); setNewShiftEnd(''); setIsCreatingShift(false); fetchShifts(activeTeam.id) }
   }
 
   async function handleGenerateTasks() {
-    if (!aiText.trim() || !activeProject) return
+    if (!aiText.trim() || !activeProject || !workspaceId) return
     setIsGenerating(true)
     try {
       const res = await fetch('/api/generate-tasks', {
@@ -372,7 +404,7 @@ export default function Home() {
       if (data.tasks && Array.isArray(data.tasks)) {
         const newTasks = data.tasks.map((t: any) => ({
           title: t.title, priority: t.priority || 'NORMAL', due_date: t.due_date || null,
-          status: 'NÃO_INICIADO', user_id: session.user.id, project_id: activeProject.id
+          status: 'NÃO_INICIADO', user_id: session.user.id, project_id: activeProject.id, workspace_id: workspaceId
         }))
         const { data: inserted, error } = await supabase.from('tasks').insert(newTasks).select()
         if (error) throw error
@@ -403,7 +435,7 @@ export default function Home() {
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!e.target.files || e.target.files.length === 0 || !selectedTask) return
+    if (!e.target.files || e.target.files.length === 0 || !selectedTask || !workspaceId) return
     const file = e.target.files[0]
     setUploading(true)
 
@@ -416,11 +448,13 @@ export default function Home() {
 
     const { data: urlData } = supabase.storage.from('task-attachments').getPublicUrl(filePath)
 
+    // NOVO: Incluir workspace_id
     const { error: dbError } = await supabase.from('attachments').insert([{
       task_id: selectedTask.id,
       user_id: session.user.id,
       file_name: file.name,
-      file_url: urlData.publicUrl
+      file_url: urlData.publicUrl,
+      workspace_id: workspaceId
     }])
 
     if (dbError) alert('Erro ao guardar anexo: ' + dbError.message)
@@ -546,7 +580,8 @@ export default function Home() {
       <aside className={`w-64 flex flex-col h-full shrink-0 z-10 glass-panel border-r-0`}>
         <div className="p-5 flex items-center gap-3 border-b border-gray-200/20">
           <div className="w-9 h-9 bg-gradient-to-br from-purple-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md shadow-purple-500/20">W</div>
-          <div className="font-semibold truncate">Espaço de {session.user.email?.split('@')[0]}</div>
+          {/* NOVO: Mostrar o nome do workspace */}
+          <div className="font-semibold truncate">{workspaceName || 'A carregar...'}</div>
         </div>
         <div className="flex-1 overflow-y-auto p-4">
           <button onClick={() => { setActiveScreen('dashboard'); setSelectedTask(null); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-2 transition-all ${activeScreen === 'dashboard' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
