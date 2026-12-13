@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server'
 import { GoogleGenAI } from '@google/genai'
 
-// Inicializa o cliente com a chave do ambiente
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
 
 export async function POST(req: Request) {
@@ -18,7 +17,6 @@ export async function POST(req: Request) {
       Texto: ${text}
     `
 
-    // NOVO: Usar a Interactions API com o modelo atual
     const interaction = await ai.interactions.create({
       model: 'gemini-3.8-flash',
       input: prompt,
@@ -28,11 +26,12 @@ export async function POST(req: Request) {
       }
     })
 
-    // A nova API retorna o texto em interaction.output_text
+    // CORREÇÃO: Garantir que output_text é uma string
     const jsonText = interaction.output_text ?? ''
-if (!jsonText) throw new Error('A IA não devolveu texto.')
+    if (!jsonText) {
+      throw new Error('A IA não devolveu texto.')
+    }
     
-    // O Gemini com response_format já devolve JSON limpo, mas fazemos um parse seguro
     const parsed = JSON.parse(jsonText)
     return NextResponse.json(parsed)
 
