@@ -29,7 +29,8 @@ export async function POST(req: Request) {
     })
 
     // A nova API retorna o texto em interaction.output_text
-    const jsonText = interaction.output_text || ''
+    const jsonText = interaction.output_text ?? ''
+if (!jsonText) throw new Error('A IA não devolveu texto.')
     
     // O Gemini com response_format já devolve JSON limpo, mas fazemos um parse seguro
     const parsed = JSON.parse(jsonText)
