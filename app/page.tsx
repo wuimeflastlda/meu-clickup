@@ -8,7 +8,7 @@ import {
   MagnifyingGlass, Moon, Sun, CheckCircle, Warning, Clock, TrendUp,
   X, ChatCircle, Link as LinkIcon, TextAlignLeft, PaperPlaneTilt, 
   Check, ArrowUUpLeft, ShieldCheck, Users, UserPlus, Timer, Sparkle, FileText,
-  ArrowsDownUp, Paperclip
+  ArrowsDownUp, Paperclip, List as MenuIcon
 } from 'phosphor-react'
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -47,9 +47,10 @@ export default function Home() {
   const [isLogin, setIsLogin] = useState(true)
   const [loading, setLoading] = useState(false)
   
-  // NOVO: Estado para o Workspace
   const [workspaceId, setWorkspaceId] = useState<number | null>(null)
   const [workspaceName, setWorkspaceName] = useState('')
+  const [userRole, setUserRole] = useState<string>('MEMBER')
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   
   const [projects, setProjects] = useState<any[]>([])
   const [activeProject, setActiveProject] = useState<any>(null)
@@ -113,17 +114,17 @@ export default function Home() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // NOVO: Buscar o workspace do utilizador quando a sessão muda
   useEffect(() => {
     if (session) {
       supabase.from('workspace_members')
-        .select('workspace_id, workspaces(name)')
+        .select('workspace_id, role, workspaces(name)')
         .eq('user_id', session.user.id)
         .limit(1)
         .single()
-        .then(({ data, error }) => {
+        .then(({ data }) => {
           if (data) {
             setWorkspaceId(data.workspace_id)
+            setUserRole(data.role)
             // @ts-ignore
             setWorkspaceName(data.workspaces?.name || 'Workspace')
           }
@@ -146,7 +147,6 @@ export default function Home() {
     }
   }, [darkMode])
 
-  // NOVO: Só buscar projetos quando o workspace estiver definido
   useEffect(() => { if (session && workspaceId) fetchProjects() }, [session, workspaceId])
   useEffect(() => {
     if (activeProject) {
@@ -179,7 +179,6 @@ export default function Home() {
   useEffect(() => { if (session && workspaceId) fetchNotifications() }, [session, tasks, workspaceId])
 
   async function fetchProjects() {
-    // NOVO: Filtrar por workspace
     const { data } = await supabase.from('projects').select('*').eq('workspace_id', workspaceId).order('created_at', { ascending: true })
     if (data) {
       setProjects(data)
@@ -191,7 +190,6 @@ export default function Home() {
     if (data) setTasks(data)
   }
   async function fetchAllTasks() {
-    // NOVO: Filtrar por workspace
     const { data } = await supabase.from('tasks').select('*').eq('workspace_id', workspaceId)
     if (data) setAllTasks(data)
   }
@@ -246,9 +244,14 @@ export default function Home() {
   }
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault()
-    if (!newProjectName.trim() || !session || !workspaceId) return
-    // NOVO: Incluir workspace_id
-    const { data, error } = await supabase.from('projects').insert([{ name: newProjectName, user_id: session.user.id, workspace_id: workspaceId }]).select()
+    if (!newProjectName.trim() || !session) return
+    if (!workspaceId) {
+      alert('Workspace ainda não carregado. Tente novamente em alguns segundos.')
+      return
+    }
+    const { data, error } = await supabase.from('projects').insert([{ 
+      name: newProjectName, user_id: session.user.id, workspace_id: workspaceId 
+    }]).select()
     if (error) alert('Erro: ' + error.message)
     else if (data) {
       setNewProjectName(''); setIsCreatingProject(false); await fetchProjects(); setActiveProject(data[0]); setActiveScreen('project')
@@ -257,7 +260,6 @@ export default function Home() {
   async function handleAddTask(e: React.FormEvent) {
     e.preventDefault()
     if (!newTaskTitle.trim() || !session || !activeProject || !workspaceId) return
-    // NOVO: Incluir workspace_id
     const { data, error } = await supabase.from('tasks').insert([{ 
       title: newTaskTitle, user_id: session.user.id, project_id: activeProject.id, status: 'NÃO_INICIADO',
       priority: newTaskPriority, due_date: newTaskDueDate || null, workspace_id: workspaceId
@@ -272,12 +274,9 @@ export default function Home() {
 
   async function createNotification(userId: string, taskId: number, title: string, message: string) {
     if (userId === session.user.id) return
-    // NOVO: Incluir workspace_id
     await supabase.from('notifications').insert([{ user_id: userId, task_id: taskId, title, message, workspace_id: workspaceId }])
   }
-
   async function logActivity(taskId: number, action: string) {
-    // NOVO: Incluir workspace_id
     await supabase.from('activities').insert([{ task_id: taskId, user_id: session.user.id, action, workspace_id: workspaceId }])
   }
 
@@ -352,7 +351,6 @@ export default function Home() {
   async function handleAddComment(e: React.FormEvent) {
     e.preventDefault()
     if (!newComment.trim() || !selectedTask || !session || !workspaceId) return
-    // NOVO: Incluir workspace_id
     const { error } = await supabase.from('comments').insert([{ 
       task_id: selectedTask.id, user_id: session.user.id, content: newComment, workspace_id: workspaceId
     }])
@@ -365,27 +363,38 @@ export default function Home() {
   async function handleCreateTeam(e: React.FormEvent) {
     e.preventDefault()
     if (!newTeamName.trim() || !activeProject || !workspaceId) return
-    // NOVO: Incluir workspace_id
     const { data, error } = await supabase.from('teams').insert([{ name: newTeamName, project_id: activeProject.id, workspace_id: workspaceId }]).select()
     if (error) alert('Erro: ' + error.message)
     else if (data) { setNewTeamName(''); setIsCreatingTeam(false); fetchTeams(activeProject.id); setActiveTeam(data[0]) }
   }
-  async function handleAddMember(e: React.FormEvent) {
-    e.preventDefault()
-    if (!newMemberEmail.trim() || !activeTeam) return
-    const res = await fetch('/api/invite', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: newMemberEmail })
-    })
-    const data = await res.json()
-    if (!res.ok) alert('Erro ao convidar: ' + data.error)
-    else { alert('Convite enviado para ' + newMemberEmail + '!'); setNewMemberEmail(''); setIsAddingMember(false) }
+ async function handleAddMember(e: React.FormEvent) {
+  e.preventDefault()
+  if (!newMemberEmail.trim() || !activeTeam || !workspaceId) {
+    alert('Workspace não carregado. Tente novamente.')
+    return
   }
+  
+  const res = await fetch('/api/invite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      email: newMemberEmail, 
+      workspaceId: workspaceId 
+    })
+  })
+  
+  const data = await res.json()
+  if (!res.ok) {
+    alert('Erro ao convidar: ' + data.error)
+  } else {
+    alert('Convite enviado para ' + newMemberEmail + '! O membro será adicionado automaticamente ao workspace após aceitar.')
+    setNewMemberEmail('')
+    setIsAddingMember(false)
+  }
+}
   async function handleCreateShift(e: React.FormEvent) {
     e.preventDefault()
     if (!newShiftName.trim() || !activeTeam || !newShiftStart || !newShiftEnd || !workspaceId) return
-    // NOVO: Incluir workspace_id
     const { error } = await supabase.from('shifts').insert([{ team_id: activeTeam.id, name: newShiftName, start_time: newShiftStart, end_time: newShiftEnd, workspace_id: workspaceId }])
     if (error) alert('Erro: ' + error.message)
     else { setNewShiftName(''); setNewShiftStart(''); setNewShiftEnd(''); setIsCreatingShift(false); fetchShifts(activeTeam.id) }
@@ -448,7 +457,6 @@ export default function Home() {
 
     const { data: urlData } = supabase.storage.from('task-attachments').getPublicUrl(filePath)
 
-    // NOVO: Incluir workspace_id
     const { error: dbError } = await supabase.from('attachments').insert([{
       task_id: selectedTask.id,
       user_id: session.user.id,
@@ -577,14 +585,21 @@ export default function Home() {
 
   return (
     <div className={`flex h-screen overflow-hidden text-sm font-sans app-background ${darkMode ? 'dark text-gray-300' : 'text-gray-700'}`}>
-      <aside className={`w-64 flex flex-col h-full shrink-0 z-10 glass-panel border-r-0`}>
+      
+      {/* OVERLAY MOBILE */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 bg-black/50 z-40 md:hidden" onClick={() => setMobileMenuOpen(false)}></div>
+      )}
+
+      {/* SIDEBAR RESPONSIVA */}
+      <aside className={`fixed md:static inset-y-0 left-0 z-50 w-64 flex flex-col h-full shrink-0 glass-panel border-r-0 transform transition-transform duration-300 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
         <div className="p-5 flex items-center gap-3 border-b border-gray-200/20">
           <div className="w-9 h-9 bg-gradient-to-br from-purple-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md shadow-purple-500/20">W</div>
-          {/* NOVO: Mostrar o nome do workspace */}
           <div className="font-semibold truncate">{workspaceName || 'A carregar...'}</div>
+          <button onClick={() => setMobileMenuOpen(false)} className="md:hidden ml-auto opacity-60 hover:opacity-100"><X size={18} /></button>
         </div>
         <div className="flex-1 overflow-y-auto p-4">
-          <button onClick={() => { setActiveScreen('dashboard'); setSelectedTask(null); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-2 transition-all ${activeScreen === 'dashboard' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
+          <button onClick={() => { setActiveScreen('dashboard'); setSelectedTask(null); setMobileMenuOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl mb-2 transition-all ${activeScreen === 'dashboard' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
             <House size={20} weight={activeScreen === 'dashboard' ? "fill" : "regular"} /> Home
           </button>
           <div className="mt-6 mb-2 px-3 flex justify-between items-center">
@@ -598,11 +613,20 @@ export default function Home() {
           )}
           <div className="space-y-1">
             {projects.map((proj) => (
-              <button key={proj.id} onClick={() => { setActiveProject(proj); setActiveScreen('project'); setSelectedTask(null); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeScreen === 'project' && activeProject?.id === proj.id ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
+              <button key={proj.id} onClick={() => { setActiveProject(proj); setActiveScreen('project'); setSelectedTask(null); setMobileMenuOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeScreen === 'project' && activeProject?.id === proj.id ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
                 <FolderSimple size={18} weight={activeScreen === 'project' && activeProject?.id === proj.id ? "fill" : "regular"} /> <span className="truncate">{proj.name}</span>
               </button>
             ))}
           </div>
+
+          {/* Link para Painel de Admin */}
+          {(userRole === 'OWNER' || userRole === 'ADMIN') && (
+            <div className="mt-6 pt-4 border-t border-gray-200/20">
+              <button onClick={() => window.open('/admin', '_blank')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-gray-100/50 dark:hover:bg-gray-800/50 transition text-xs font-medium">
+                <ShieldCheck size={18} /> Painel de Admin
+              </button>
+            </div>
+          )}
         </div>
         <div className="p-4 border-t border-gray-200/20">
           <div className="flex items-center justify-between">
@@ -615,18 +639,21 @@ export default function Home() {
         </div>
       </aside>
 
-      <main className="flex-1 flex flex-col h-full relative z-0">
-        <header className={`h-16 border-b flex items-center justify-between px-8 shrink-0 glass-panel border-t-0 border-l-0 border-r-0 rounded-none`}>
+      <main className="flex-1 flex flex-col h-full relative z-0 min-w-0">
+        <header className={`h-16 border-b flex items-center justify-between px-4 md:px-8 shrink-0 glass-panel border-t-0 border-l-0 border-r-0 rounded-none`}>
           <div className="flex items-center gap-2 text-sm opacity-70">
+            <button onClick={() => setMobileMenuOpen(true)} className="md:hidden p-2 rounded-full hover:bg-gray-100/50 dark:hover:bg-gray-800/50 mr-1">
+              <MenuIcon size={20} />
+            </button>
             <House size={16} /> <span>/</span>
-            <span className="font-medium opacity-100">{activeScreen === 'dashboard' ? 'Dashboard' : (activeProject ? activeProject.name : 'Projeto')}</span>
+            <span className="font-medium opacity-100 truncate max-w-[150px] md:max-w-none">{activeScreen === 'dashboard' ? 'Dashboard' : (activeProject ? activeProject.name : 'Projeto')}</span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 md:gap-4">
             <button onClick={() => setDarkMode(!darkMode)} className="p-2 rounded-full hover:bg-gray-100/50 dark:hover:bg-gray-800/50 transition" title="Alternar tema">
               {darkMode ? <Sun size={20} /> : <Moon size={20} />}
             </button>
             {activeScreen === 'project' && (
-              <div className={`flex p-1 rounded-lg ${darkMode ? 'bg-gray-800/50' : 'bg-gray-100/50'}`}>
+              <div className={`hidden sm:flex p-1 rounded-lg ${darkMode ? 'bg-gray-800/50' : 'bg-gray-100/50'}`}>
                 <button onClick={() => setViewMode('list')} className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-all ${viewMode === 'list' ? (darkMode ? 'bg-gray-700 text-purple-300 shadow-sm' : 'bg-white shadow-sm text-purple-600') : 'opacity-60 hover:opacity-100'}`}><List size={14} /> Lista</button>
                 <button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 transition-all ${viewMode === 'kanban' ? (darkMode ? 'bg-gray-700 text-purple-300 shadow-sm' : 'bg-white shadow-sm text-purple-600') : 'opacity-60 hover:opacity-100'}`}><Kanban size={14} /> Kanban</button>
               </div>
@@ -639,7 +666,6 @@ export default function Home() {
                   <span className="absolute top-1 right-1 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white dark:border-gray-800"></span>
                 )}
               </button>
-              
               <AnimatePresence>
                 {showNotifications && (
                   <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="absolute right-0 mt-2 w-80 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700 z-50 overflow-hidden">
@@ -668,24 +694,24 @@ export default function Home() {
               </AnimatePresence>
             </div>
 
-            <button className="bg-black dark:bg-white text-white dark:text-black px-4 py-2 rounded-xl font-medium hover:opacity-80 transition shadow-md flex items-center gap-2 text-xs"><ShareNetwork size={16} /> Compartilhar</button>
+            <button className="hidden sm:flex bg-black dark:bg-white text-white dark:text-black px-4 py-2 rounded-xl font-medium hover:opacity-80 transition shadow-md items-center gap-2 text-xs"><ShareNetwork size={16} /> Compartilhar</button>
           </div>
         </header>
 
-        <div className="flex-1 p-8 overflow-y-auto flex flex-col relative">
+        <div className="flex-1 p-4 md:p-8 overflow-y-auto flex flex-col relative">
           <AnimatePresence mode="wait">
             {activeScreen === 'dashboard' && (
               <motion.div key="dashboard" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.3 }} className="max-w-5xl w-full mx-auto">
-                <div className="mb-8 flex justify-between items-end">
+                <div className="mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
                   <div>
-                    <h1 className="text-3xl font-bold mb-1">Olá, {session.user.email?.split('@')[0]} 👋</h1>
+                    <h1 className="text-2xl md:text-3xl font-bold mb-1">Olá, {session.user.email?.split('@')[0]} 👋</h1>
                     <p className="opacity-60">Aqui está o resumo do seu trabalho.</p>
                   </div>
-                  <button onClick={handlePrintReport} className="bg-white/50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 px-4 py-2 rounded-xl text-xs font-medium hover:bg-white dark:hover:bg-gray-800 transition flex items-center gap-2 shadow-sm">
+                  <button onClick={handlePrintReport} className="bg-white/50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 px-4 py-2 rounded-xl text-xs font-medium hover:bg-white dark:hover:bg-gray-800 transition flex items-center gap-2 shadow-sm shrink-0">
                     <FileText size={16} /> Gerar Relatório
                   </button>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
                   {[
                     { label: 'Total de Tarefas', value: totalTasks, icon: <ListChecks size={20} />, color: 'text-purple-500', bg: 'bg-purple-100 dark:bg-purple-900/30' },
                     { label: 'Aprovadas', value: completedTasks, icon: <CheckCircle size={20} />, color: 'text-green-500', bg: 'bg-green-100 dark:bg-green-900/30', sub: `${completionRate}% do total` },
@@ -768,7 +794,7 @@ export default function Home() {
                 {activeProject ? (
                   <>
                     <div className="flex justify-between items-center mb-6 shrink-0">
-                      <h1 className="text-2xl font-bold flex items-center gap-3"><div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-xl"><ListChecks size={24} className="text-purple-600 dark:text-purple-400" /></div>{activeProject.name}</h1>
+                      <h1 className="text-xl md:text-2xl font-bold flex items-center gap-3"><div className="p-2 bg-purple-100 dark:bg-purple-900/30 rounded-xl"><ListChecks size={24} className="text-purple-600 dark:text-purple-400" /></div>{activeProject.name}</h1>
                     </div>
                     
                     <div className="flex items-center justify-between mb-6 border-b border-gray-200/20 pb-2">
@@ -827,8 +853,8 @@ export default function Home() {
                         </div>
 
                         {viewMode === 'list' && (
-                          <div className={`border rounded-2xl overflow-hidden shadow-sm flex-1 glass-panel`}>
-                            <table className="w-full text-left border-collapse">
+                          <div className={`border rounded-2xl overflow-hidden shadow-sm flex-1 glass-panel overflow-x-auto`}>
+                            <table className="w-full text-left border-collapse min-w-[600px]">
                               <thead className={`border-b text-xs uppercase tracking-wider ${darkMode ? 'bg-gray-900/40 border-gray-700/50 text-gray-400' : 'bg-gray-50/50 text-gray-500'}`}>
                                 <tr><th className="p-4 font-semibold w-1/3">Tarefa</th><th className="p-4 font-semibold">Status</th><th className="p-4 font-semibold">Prioridade</th><th className="p-4 font-semibold">Vencimento</th><th className="p-4 font-semibold w-20 text-center">Ações</th></tr>
                               </thead>
@@ -865,11 +891,11 @@ export default function Home() {
 
                         {viewMode === 'kanban' && (
                           <DragDropContext onDragEnd={handleDragEnd}>
-                            <div className="flex gap-6 overflow-x-auto h-full items-start pb-4">
+                            <div className="flex gap-4 md:gap-6 overflow-x-auto h-full items-start pb-4">
                               {COLUMNS.map(col => {
                                 const columnTasks = filteredTasks.filter(t => t.status === col.id)
                                 return (
-                                  <div key={col.id} className={`rounded-2xl border w-80 shrink-0 flex flex-col max-h-full glass-panel ${darkMode ? 'border-gray-700/50' : 'border-gray-200/50'}`}>
+                                  <div key={col.id} className={`rounded-2xl border w-72 md:w-80 shrink-0 flex flex-col max-h-full glass-panel ${darkMode ? 'border-gray-700/50' : 'border-gray-200/50'}`}>
                                     <div className={`p-4 border-b font-semibold flex justify-between items-center rounded-t-2xl ${getStatusStyle(col.id)}`}><span>{col.title}</span><span className="bg-white/30 dark:bg-black/30 px-2 py-0.5 rounded-lg text-xs">{columnTasks.length}</span></div>
                                     <Droppable droppableId={col.id}>
                                       {(provided, snapshot) => (
@@ -1002,7 +1028,7 @@ export default function Home() {
             {selectedTask && (
               <motion.div 
                 initial={{ x: '100%', opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: '100%', opacity: 0 }} transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                className={`absolute top-0 right-0 h-full w-[450px] shadow-2xl z-50 flex flex-col glass-panel border-l ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
+                className={`absolute top-0 right-0 h-full w-full md:w-[450px] shadow-2xl z-50 flex flex-col glass-panel border-l ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
               >
                 <div className="p-6 border-b border-gray-200/20 flex justify-between items-start shrink-0">
                   <div className="flex-1 pr-4">
