@@ -108,6 +108,15 @@ export default function Home() {
   const [uploading, setUploading] = useState(false)
   const [attachments, setAttachments] = useState<any[]>([])
 
+  // NOVO: Edição de projeto
+  const [editingProjectId, setEditingProjectId] = useState<number | null>(null)
+  const [editingProjectName, setEditingProjectName] = useState('')
+
+  // NOVO: Atribuição de membros ao projeto
+  const [projectMembers, setProjectMembers] = useState<any[]>([])
+  const [newProjectMemberId, setNewProjectMemberId] = useState('')
+  const [isAssigningMember, setIsAssigningMember] = useState(false)
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => setSession(session))
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => setSession(session))
@@ -152,6 +161,7 @@ export default function Home() {
     if (activeProject) {
       fetchTasks(activeProject.id)
       fetchTeams(activeProject.id)
+      fetchProjectMembers(activeProject.id)
       setActiveTab('tasks')
     } else {
       setTasks([])
@@ -224,6 +234,10 @@ export default function Home() {
     const { data } = await supabase.from('notifications').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false })
     if (data) setNotifications(data)
   }
+  async function fetchProjectMembers(projectId: number) {
+    const { data } = await supabase.from('project_members').select('*').eq('project_id', projectId)
+    if (data) setProjectMembers(data)
+  }
 
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault()
@@ -240,7 +254,7 @@ export default function Home() {
   }
   async function handleLogout() {
     await supabase.auth.signOut()
-    setTasks([]); setProjects([]); setActiveProject(null); setAllTasks([]); setSelectedTask(null); setNotifications([]); setActivities([]); setAttachments([])
+    setTasks([]); setProjects([]); setActiveProject(null); setAllTasks([]); setSelectedTask(null); setNotifications([]); setActivities([]); setAttachments([]); setProjectMembers([])
   }
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault()
@@ -367,31 +381,21 @@ export default function Home() {
     if (error) alert('Erro: ' + error.message)
     else if (data) { setNewTeamName(''); setIsCreatingTeam(false); fetchTeams(activeProject.id); setActiveTeam(data[0]) }
   }
- async function handleAddMember(e: React.FormEvent) {
-  e.preventDefault()
-  if (!newMemberEmail.trim() || !activeTeam || !workspaceId) {
-    alert('Workspace não carregado. Tente novamente.')
-    return
-  }
-  
-  const res = await fetch('/api/invite', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ 
-      email: newMemberEmail, 
-      workspaceId: workspaceId 
+  async function handleAddMember(e: React.FormEvent) {
+    e.preventDefault()
+    if (!newMemberEmail.trim() || !activeTeam || !workspaceId) {
+      alert('Workspace não carregado. Tente novamente.')
+      return
+    }
+    const res = await fetch('/api/invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: newMemberEmail, workspaceId })
     })
-  })
-  
-  const data = await res.json()
-  if (!res.ok) {
-    alert('Erro ao convidar: ' + data.error)
-  } else {
-    alert('Convite enviado para ' + newMemberEmail + '! O membro será adicionado automaticamente ao workspace após aceitar.')
-    setNewMemberEmail('')
-    setIsAddingMember(false)
+    const data = await res.json()
+    if (!res.ok) alert('Erro ao convidar: ' + data.error)
+    else { alert('Convite enviado para ' + newMemberEmail + '!'); setNewMemberEmail(''); setIsAddingMember(false) }
   }
-}
   async function handleCreateShift(e: React.FormEvent) {
     e.preventDefault()
     if (!newShiftName.trim() || !activeTeam || !newShiftStart || !newShiftEnd || !workspaceId) return
@@ -479,6 +483,50 @@ export default function Home() {
     if (filePath) await supabase.storage.from('task-attachments').remove([filePath])
     await supabase.from('attachments').delete().eq('id', attachmentId)
     fetchAttachments(selectedTask!.id)
+  }
+
+  // NOVO: Editar nome do projeto
+  async function handleUpdateProjectName(projectId: number) {
+    if (!editingProjectName.trim()) { setEditingProjectId(null); return }
+    const { error } = await supabase.from('projects').update({ name: editingProjectName }).eq('id', projectId)
+    if (error) alert('Erro: ' + error.message)
+    else {
+      setEditingProjectId(null)
+      fetchProjects()
+      if (activeProject?.id === projectId) setActiveProject({ ...activeProject, name: editingProjectName })
+    }
+  }
+
+  // NOVO: Eliminar projeto
+  async function handleDeleteProject(projectId: number) {
+    if (!confirm('Excluir este projeto? Todas as tarefas serão perdidas.')) return
+    const { error } = await supabase.from('projects').delete().eq('id', projectId)
+    if (error) alert('Erro: ' + error.message)
+    else {
+      fetchProjects()
+      if (activeProject?.id === projectId) {
+        setActiveProject(null)
+        setActiveScreen('dashboard')
+      }
+    }
+  }
+
+  // NOVO: Atribuir membro ao projeto
+  async function handleAssignProjectMember(e: React.FormEvent) {
+    e.preventDefault()
+    if (!newProjectMemberId.trim() || !activeProject) return
+    const { error } = await supabase.from('project_members').insert([{
+      project_id: activeProject.id,
+      user_id: newProjectMemberId,
+      role: 'MEMBER'
+    }])
+    if (error) alert('Erro: ' + error.message)
+    else {
+      alert('Membro atribuído ao projeto!')
+      setNewProjectMemberId('')
+      setIsAssigningMember(false)
+      fetchProjectMembers(activeProject.id)
+    }
   }
 
   function getPriorityStyle(priority: string) {
@@ -586,12 +634,10 @@ export default function Home() {
   return (
     <div className={`flex h-screen overflow-hidden text-sm font-sans app-background ${darkMode ? 'dark text-gray-300' : 'text-gray-700'}`}>
       
-      {/* OVERLAY MOBILE */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 bg-black/50 z-40 md:hidden" onClick={() => setMobileMenuOpen(false)}></div>
       )}
 
-      {/* SIDEBAR RESPONSIVA */}
       <aside className={`fixed md:static inset-y-0 left-0 z-50 w-64 flex flex-col h-full shrink-0 glass-panel border-r-0 transform transition-transform duration-300 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}`}>
         <div className="p-5 flex items-center gap-3 border-b border-gray-200/20">
           <div className="w-9 h-9 bg-gradient-to-br from-purple-500 to-pink-500 rounded-xl flex items-center justify-center text-white font-bold shadow-md shadow-purple-500/20">W</div>
@@ -613,13 +659,34 @@ export default function Home() {
           )}
           <div className="space-y-1">
             {projects.map((proj) => (
-              <button key={proj.id} onClick={() => { setActiveProject(proj); setActiveScreen('project'); setSelectedTask(null); setMobileMenuOpen(false); }} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeScreen === 'project' && activeProject?.id === proj.id ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}>
-                <FolderSimple size={18} weight={activeScreen === 'project' && activeProject?.id === proj.id ? "fill" : "regular"} /> <span className="truncate">{proj.name}</span>
-              </button>
+              <div key={proj.id} className="group relative">
+                {editingProjectId === proj.id ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={editingProjectName}
+                    onChange={(e) => setEditingProjectName(e.target.value)}
+                    onBlur={() => handleUpdateProjectName(proj.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleUpdateProjectName(proj.id); if (e.key === 'Escape') setEditingProjectId(null) }}
+                    className={`w-full text-xs px-3 py-2 rounded-lg border focus:outline-none focus:border-purple-500 ${darkMode ? 'bg-gray-900/50 border-gray-700 text-white' : 'bg-white/50 border-gray-200'}`}
+                  />
+                ) : (
+                  <button
+                    onClick={() => { setActiveProject(proj); setActiveScreen('project'); setSelectedTask(null); setMobileMenuOpen(false); }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all ${activeScreen === 'project' && activeProject?.id === proj.id ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 font-medium' : 'hover:bg-gray-100/50 dark:hover:bg-gray-800/50'}`}
+                  >
+                    <FolderSimple size={18} weight={activeScreen === 'project' && activeProject?.id === proj.id ? "fill" : "regular"} />
+                    <span className="truncate flex-1 text-left">{proj.name}</span>
+                  </button>
+                )}
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-1">
+                  <button onClick={(e) => { e.stopPropagation(); setEditingProjectId(proj.id); setEditingProjectName(proj.name) }} className="p-1 rounded hover:bg-purple-100 dark:hover:bg-purple-900/30 text-gray-400 hover:text-purple-600"><PencilSimple size={14} /></button>
+                  <button onClick={(e) => { e.stopPropagation(); handleDeleteProject(proj.id) }} className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/30 text-gray-400 hover:text-red-500"><Trash size={14} /></button>
+                </div>
+              </div>
             ))}
           </div>
 
-          {/* Link para Painel de Admin */}
           {(userRole === 'OWNER' || userRole === 'ADMIN') && (
             <div className="mt-6 pt-4 border-t border-gray-200/20">
               <button onClick={() => window.open('/admin', '_blank')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-gray-100/50 dark:hover:bg-gray-800/50 transition text-xs font-medium">
@@ -976,6 +1043,33 @@ export default function Home() {
                                     </div>
                                   ))}
                                 </div>
+                              </div>
+                            </div>
+
+                            {/* NOVO: Atribuição de Membros ao Projeto */}
+                            <div className="glass-panel p-6 rounded-2xl">
+                              <div className="flex justify-between items-center mb-4">
+                                <h2 className="text-lg font-bold flex items-center gap-2"><UserPlus size={20} className="text-purple-500" /> Membros do Projeto</h2>
+                                <button onClick={() => setIsAssigningMember(true)} className="text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 px-3 py-1.5 rounded-lg hover:bg-purple-200 transition flex items-center gap-1"><Plus size={14}/> Atribuir</button>
+                              </div>
+                              {isAssigningMember && (
+                                <form onSubmit={handleAssignProjectMember} className="mb-4 space-y-2">
+                                  <input type="text" autoFocus placeholder="ID do utilizador (UUID)..." value={newProjectMemberId} onChange={(e) => setNewProjectMemberId(e.target.value)} className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 ${darkMode ? 'bg-gray-900/50 border-gray-700 text-white' : 'bg-white/50 border-gray-200'}`} />
+                                  <div className="flex justify-end gap-2">
+                                    <button type="button" onClick={() => setIsAssigningMember(false)} className="text-xs px-3 py-1.5 rounded-lg text-gray-500 hover:bg-gray-200">Cancelar</button>
+                                    <button type="submit" className="text-xs bg-purple-600 text-white px-3 py-1.5 rounded-lg hover:bg-purple-700">Atribuir</button>
+                                  </div>
+                                </form>
+                              )}
+                              <div className="space-y-2">
+                                {projectMembers.length === 0 ? (<p className="text-sm opacity-50 italic">Nenhum membro atribuído a este projeto.</p>) : (
+                                  projectMembers.map(pm => (
+                                    <div key={pm.id} className="flex items-center justify-between p-2 rounded-lg bg-gray-50 dark:bg-gray-800/50">
+                                      <div className="flex items-center gap-2"><div className="w-6 h-6 rounded-full bg-gray-300 dark:bg-gray-600 flex items-center justify-center text-[10px] font-bold">U</div><span className="text-xs">{pm.user_id}</span></div>
+                                      <span className="text-[10px] uppercase font-bold text-gray-400 bg-gray-200 dark:bg-gray-700 px-2 py-0.5 rounded">{pm.role}</span>
+                                    </div>
+                                  ))
+                                )}
                               </div>
                             </div>
                           </div>
