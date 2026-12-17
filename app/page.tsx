@@ -108,11 +108,9 @@ export default function Home() {
   const [uploading, setUploading] = useState(false)
   const [attachments, setAttachments] = useState<any[]>([])
 
-  // NOVO: Edição de projeto
   const [editingProjectId, setEditingProjectId] = useState<number | null>(null)
   const [editingProjectName, setEditingProjectName] = useState('')
 
-  // NOVO: Atribuição de membros ao projeto
   const [projectMembers, setProjectMembers] = useState<any[]>([])
   const [newProjectMemberId, setNewProjectMemberId] = useState('')
   const [isAssigningMember, setIsAssigningMember] = useState(false)
@@ -294,6 +292,29 @@ export default function Home() {
     await supabase.from('activities').insert([{ task_id: taskId, user_id: session.user.id, action, workspace_id: workspaceId }])
   }
 
+  // NOVO: Enviar e-mail de notificação
+  async function sendEmailNotification(toEmail: string, taskTitle: string, action: string) {
+    if (!toEmail) return
+    const subject = `Tarefa "${taskTitle}" - ${action}`
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h2 style="color: #7c3aed;">Notificação de Tarefa</h2>
+        <p>A tarefa <strong>"${taskTitle}"</strong> foi <strong>${action}</strong>.</p>
+        <p><a href="${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/" style="background: #7c3aed; color: white; padding: 10px 20px; text-decoration: none; border-radius: 8px; display: inline-block;">Ver no App</a></p>
+        <p style="color: #666; font-size: 12px; margin-top: 20px;">Este é um e-mail automático do seu sistema de gestão de tarefas.</p>
+      </div>
+    `
+    try {
+      await fetch('/api/send-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: toEmail, subject, html })
+      })
+    } catch (err) {
+      console.error('Erro ao enviar e-mail:', err)
+    }
+  }
+
   async function handleStatusChange(taskId: number, newStatus: string, extraData?: any) {
     const updateData: any = { status: newStatus, ...extraData }
     if (newStatus === 'DEVOLVIDO') {
@@ -315,6 +336,18 @@ export default function Home() {
         await createNotification(task.user_id, taskId, 'Tarefa Aprovada', `A tarefa "${task.title}" foi aprovada!`)
       } else if (newStatus === 'DEVOLVIDO') {
         await createNotification(task.user_id, taskId, 'Tarefa Devolvida', `A tarefa "${task.title}" foi devolvida. Motivo: ${returnReason}`)
+      }
+
+      // NOVO: Enviar e-mail de notificação
+      const { data: userEmail } = await supabase.rpc('get_user_email_by_id', { check_user_id: task.user_id })
+      if (userEmail) {
+        if (newStatus === 'SUBMETIDO') {
+          await sendEmailNotification(userEmail, task.title, 'submetida para aprovação')
+        } else if (newStatus === 'APROVADO') {
+          await sendEmailNotification(userEmail, task.title, 'aprovada')
+        } else if (newStatus === 'DEVOLVIDO') {
+          await sendEmailNotification(userEmail, task.title, `devolvida. Motivo: ${returnReason}`)
+        }
       }
     }
 
@@ -485,7 +518,6 @@ export default function Home() {
     fetchAttachments(selectedTask!.id)
   }
 
-  // NOVO: Editar nome do projeto
   async function handleUpdateProjectName(projectId: number) {
     if (!editingProjectName.trim()) { setEditingProjectId(null); return }
     const { error } = await supabase.from('projects').update({ name: editingProjectName }).eq('id', projectId)
@@ -497,7 +529,6 @@ export default function Home() {
     }
   }
 
-  // NOVO: Eliminar projeto
   async function handleDeleteProject(projectId: number) {
     if (!confirm('Excluir este projeto? Todas as tarefas serão perdidas.')) return
     const { error } = await supabase.from('projects').delete().eq('id', projectId)
@@ -511,17 +542,26 @@ export default function Home() {
     }
   }
 
-  // NOVO: Atribuir membro ao projeto
   async function handleAssignProjectMember(e: React.FormEvent) {
     e.preventDefault()
     if (!newProjectMemberId.trim() || !activeProject) return
+    
+    const { data: userId, error: rpcError } = await supabase.rpc('get_user_id_by_email', { check_email: newProjectMemberId.trim() })
+    if (rpcError || !userId) {
+      alert('Utilizador não encontrado. Verifique o e-mail.')
+      return
+    }
+    
     const { error } = await supabase.from('project_members').insert([{
       project_id: activeProject.id,
-      user_id: newProjectMemberId,
+      user_id: userId,
       role: 'MEMBER'
     }])
-    if (error) alert('Erro: ' + error.message)
-    else {
+    
+    if (error) {
+      if (error.code === '23505') alert('Este utilizador já está atribuído a este projeto.')
+      else alert('Erro: ' + error.message)
+    } else {
       alert('Membro atribuído ao projeto!')
       setNewProjectMemberId('')
       setIsAssigningMember(false)
@@ -1046,7 +1086,6 @@ export default function Home() {
                               </div>
                             </div>
 
-                            {/* NOVO: Atribuição de Membros ao Projeto */}
                             <div className="glass-panel p-6 rounded-2xl">
                               <div className="flex justify-between items-center mb-4">
                                 <h2 className="text-lg font-bold flex items-center gap-2"><UserPlus size={20} className="text-purple-500" /> Membros do Projeto</h2>
@@ -1054,7 +1093,7 @@ export default function Home() {
                               </div>
                               {isAssigningMember && (
                                 <form onSubmit={handleAssignProjectMember} className="mb-4 space-y-2">
-                                  <input type="text" autoFocus placeholder="ID do utilizador (UUID)..." value={newProjectMemberId} onChange={(e) => setNewProjectMemberId(e.target.value)} className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 ${darkMode ? 'bg-gray-900/50 border-gray-700 text-white' : 'bg-white/50 border-gray-200'}`} />
+                                  <input type="email" autoFocus placeholder="E-mail do utilizador..." value={newProjectMemberId} onChange={(e) => setNewProjectMemberId(e.target.value)} className={`w-full px-3 py-2 text-xs border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 ${darkMode ? 'bg-gray-900/50 border-gray-700 text-white' : 'bg-white/50 border-gray-200'}`} />
                                   <div className="flex justify-end gap-2">
                                     <button type="button" onClick={() => setIsAssigningMember(false)} className="text-xs px-3 py-1.5 rounded-lg text-gray-500 hover:bg-gray-200">Cancelar</button>
                                     <button type="submit" className="text-xs bg-purple-600 text-white px-3 py-1.5 rounded-lg hover:bg-purple-700">Atribuir</button>

@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { useRouter } from 'next/navigation'
-import { Users, FolderSimple, ListChecks, Crown, ArrowLeft } from 'phosphor-react'
+import { Users, FolderSimple, ListChecks, Crown, ArrowLeft, User } from 'phosphor-react'
 
 export default function Admin() {
   const [session, setSession] = useState<any>(null)
@@ -20,19 +20,19 @@ export default function Admin() {
   }, [])
 
   async function loadAdminData(userId: string) {
-    // Buscar workspace do utilizador
     const { data: wm } = await supabase.from('workspace_members').select('workspace_id, role, workspaces(*)').eq('user_id', userId).limit(1).single()
     if (!wm) return
     setWorkspace(wm.workspaces)
-    // Verificar se é OWNER ou ADMIN
     if (wm.role !== 'OWNER' && wm.role !== 'ADMIN') {
       alert('Acesso restrito a administradores.')
       router.push('/')
       return
     }
-    // Buscar membros
-    const { data: membersData } = await supabase.from('workspace_members').select('*, user_id').eq('workspace_id', wm.workspace_id)
+    
+    // Buscar membros com detalhes via RPC
+    const { data: membersData } = await supabase.rpc('get_workspace_members_with_details', { check_workspace_id: wm.workspace_id })
     setMembers(membersData || [])
+    
     // Estatísticas
     const { count: projCount } = await supabase.from('projects').select('*', { count: 'exact', head: true }).eq('workspace_id', wm.workspace_id)
     const { count: taskCount } = await supabase.from('tasks').select('*', { count: 'exact', head: true }).eq('workspace_id', wm.workspace_id)
@@ -40,7 +40,8 @@ export default function Admin() {
   }
 
   async function changeRole(memberId: number, newRole: string) {
-    await supabase.from('workspace_members').update({ role: newRole }).eq('id', memberId)
+    // Nota: memberId aqui é o user_id (uuid), não o id da linha
+    await supabase.from('workspace_members').update({ role: newRole }).eq('user_id', memberId)
     loadAdminData(session.user.id)
   }
 
@@ -71,18 +72,39 @@ export default function Admin() {
 
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow p-6">
         <h2 className="text-xl font-bold mb-4 flex items-center gap-2"><Crown size={20} className="text-yellow-500" /> Membros do Workspace</h2>
-        <div className="space-y-3">
-          {members.map(m => (
-            <div key={m.id} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
-              <div>
-                <div className="font-medium">{m.user_id}</div>
-                <div className="text-xs text-gray-500">Role: {m.role}</div>
+        <div className="space-y-4">
+          {members.map((m: any) => (
+            <div key={m.user_id} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 dark:text-purple-300 font-bold text-xs">
+                    <User size={16} />
+                  </div>
+                  <div>
+                    <div className="font-medium">{m.email}</div>
+                    <div className="text-xs text-gray-500">Role: {m.role}</div>
+                  </div>
+                </div>
+                <select 
+                  value={m.role} 
+                  onChange={(e) => changeRole(m.user_id, e.target.value)} 
+                  className="text-xs px-2 py-1 rounded border dark:bg-gray-800"
+                >
+                  <option value="MEMBER">Membro</option>
+                  <option value="ADMIN">Admin</option>
+                  <option value="OWNER">Owner</option>
+                </select>
               </div>
-              <select value={m.role} onChange={(e) => changeRole(m.id, e.target.value)} className="text-xs px-2 py-1 rounded border">
-                <option value="MEMBER">Membro</option>
-                <option value="ADMIN">Admin</option>
-                <option value="OWNER">Owner</option>
-              </select>
+              <div className="grid grid-cols-2 gap-4 mt-3 text-xs">
+                <div>
+                  <span className="font-bold text-gray-500 dark:text-gray-400">Projetos:</span>{' '}
+                  {m.projects && m.projects.length > 0 ? m.projects.join(', ') : <span className="italic text-gray-400">Nenhum</span>}
+                </div>
+                <div>
+                  <span className="font-bold text-gray-500 dark:text-gray-400">Tarefas atribuídas:</span>{' '}
+                  {m.tasks_count || 0}
+                </div>
+              </div>
             </div>
           ))}
         </div>
@@ -90,4 +112,3 @@ export default function Admin() {
     </div>
   )
 }
-

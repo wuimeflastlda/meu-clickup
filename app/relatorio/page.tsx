@@ -3,6 +3,16 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { Printer } from 'phosphor-react'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts'
+
+const STATUS_COLORS: { [key: string]: string } = {
+  'NÃO_INICIADO': '#9CA3AF',
+  'EM_PROGRESSO': '#3B82F6',
+  'SUBMETIDO': '#A855F7',
+  'APROVADO': '#22C55E',
+  'AUDITADO': '#14B8A6',
+  'DEVOLVIDO': '#EF4444'
+}
 
 export default function Relatorio() {
   const [session, setSession] = useState<any>(null)
@@ -18,8 +28,8 @@ export default function Relatorio() {
   }, [])
 
   async function fetchData(userId: string) {
-    const { data: projData } = await supabase.from('projects').select('*').eq('user_id', userId).order('created_at')
-    const { data: taskData } = await supabase.from('tasks').select('*').eq('user_id', userId).order('due_date', { ascending: true })
+    const { data: projData } = await supabase.from('projects').select('*').order('created_at')
+    const { data: taskData } = await supabase.from('tasks').select('*').order('due_date', { ascending: true })
     if (projData) setProjects(projData)
     if (taskData) setTasks(taskData)
     setLoading(false)
@@ -34,13 +44,21 @@ export default function Relatorio() {
   const overdueTasks = tasks.filter(t => t.due_date && new Date(t.due_date) < new Date(new Date().toDateString()) && t.status !== 'APROVADO' && t.status !== 'AUDITADO').length
   const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0
 
-  const byStatus = {
-    'NÃO_INICIADO': tasks.filter(t => t.status === 'NÃO_INICIADO'),
-    'EM_PROGRESSO': tasks.filter(t => t.status === 'EM_PROGRESSO'),
-    'SUBMETIDO': tasks.filter(t => t.status === 'SUBMETIDO'),
-    'APROVADO': tasks.filter(t => t.status === 'APROVADO' || t.status === 'AUDITADO'),
-    'DEVOLVIDO': tasks.filter(t => t.status === 'DEVOLVIDO'),
-  }
+  // Dados para gráficos
+  const statusData = [
+    { name: 'A Fazer', value: tasks.filter(t => t.status === 'NÃO_INICIADO').length, color: STATUS_COLORS['NÃO_INICIADO'] },
+    { name: 'Em Progresso', value: tasks.filter(t => t.status === 'EM_PROGRESSO').length, color: STATUS_COLORS['EM_PROGRESSO'] },
+    { name: 'Submetido', value: tasks.filter(t => t.status === 'SUBMETIDO').length, color: STATUS_COLORS['SUBMETIDO'] },
+    { name: 'Aprovado', value: tasks.filter(t => t.status === 'APROVADO' || t.status === 'AUDITADO').length, color: STATUS_COLORS['APROVADO'] },
+    { name: 'Devolvido', value: tasks.filter(t => t.status === 'DEVOLVIDO').length, color: STATUS_COLORS['DEVOLVIDO'] },
+  ]
+
+  const priorityData = [
+    { name: 'Urgente', value: tasks.filter(t => t.priority === 'URGENTE' && t.status !== 'APROVADO').length, color: '#EF4444' },
+    { name: 'Alta', value: tasks.filter(t => t.priority === 'ALTA' && t.status !== 'APROVADO').length, color: '#F97316' },
+    { name: 'Normal', value: tasks.filter(t => t.priority === 'NORMAL' && t.status !== 'APROVADO').length, color: '#3B82F6' },
+    { name: 'Baixa', value: tasks.filter(t => t.priority === 'BAIXA' && t.status !== 'APROVADO').length, color: '#9CA3AF' },
+  ].filter(d => d.value > 0)
 
   return (
     <div className="min-h-screen bg-white text-gray-900">
@@ -98,6 +116,45 @@ export default function Relatorio() {
           <p className="text-sm text-gray-500 mt-2">{completedTasks} de {totalTasks} tarefas concluídas.</p>
         </div>
 
+        {/* Gráficos */}
+        <div className="grid grid-cols-2 gap-6 mb-8">
+          <div className="border rounded-lg p-4">
+            <h3 className="text-lg font-bold mb-3 text-gray-800">Tarefas por Status</h3>
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={statusData} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                  <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#6B7280' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 10, fill: '#6B7280' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                  <Tooltip />
+                  <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                    {statusData.map((entry, index) => (<Cell key={`cell-${index}`} fill={entry.color} />))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="border rounded-lg p-4">
+            <h3 className="text-lg font-bold mb-3 text-gray-800">Tarefas por Prioridade (Pendentes)</h3>
+            <div className="h-56">
+              {priorityData.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-sm text-gray-400">Nenhuma tarefa pendente.</div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie data={priorityData} cx="50%" cy="50%" innerRadius={40} outerRadius={70} paddingAngle={5} dataKey="value">
+                      {priorityData.map((entry, index) => (<Cell key={`cell-${index}`} fill={entry.color} />))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend verticalAlign="bottom" height={30} iconType="circle" formatter={(value) => <span style={{ fontSize: '10px' }}>{value}</span>} />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </div>
+
         {/* Tabela de Projetos e Tarefas */}
         {projects.map(proj => {
           const projTasks = tasks.filter(t => t.project_id === proj.id)
@@ -144,7 +201,6 @@ export default function Relatorio() {
         </div>
       </div>
 
-      {/* CSS de impressão */}
       <style jsx global>{`
         @media print {
           body { background: white; }
